@@ -1,0 +1,29 @@
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  - job_name: "api-gateway"
+    metrics_path: /metrics
+    static_configs:
+      - targets:
+          - api-gateway:8000
+  - job_name: "ingestion-service"
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["ingestion-service:8000"]
+  - job_name: "embedding-service"
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["embedding-service:8000"]
+  - job_name: "retrieval-service"
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["retrieval-service:8000"]
+  - job_name: "reranking-service"
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["reranking-service:8000"]
+  - job_name: "llm-service"
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["llm-service:8000"]

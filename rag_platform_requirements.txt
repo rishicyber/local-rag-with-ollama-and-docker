@@ -1,0 +1,254 @@
+RAG PLATFORM — PROJECT REQUIREMENTS
+===================================
+
+1. PROJECT GOAL
+---------------
+Design and build a modular, microservices-based Retrieval-Augmented Generation (RAG)
+platform. The platform should allow a user to upload documents, process and index their
+content, ask questions about those documents, and receive answers grounded in retrieved
+content with source references.
+
+The system is intended both as a working RAG application and as a hands-on learning
+project for revising microservices, APIs, messaging, databases, Docker, networking,
+observability, and RAG concepts.
+
+2. DEVELOPMENT ENVIRONMENT
+--------------------------
+Host operating system: Windows
+Linux environment: WSL2 is available
+Container runtime: Docker / Docker Desktop
+Orchestration for the current phase: Docker Compose
+Local LLM runtime: Ollama installed and run directly on Windows
+Available hardware: GPU available
+Current Ollama generation model: qwen2.5-coder:3b
+
+Important deployment constraint:
+- All RAG application services and supporting infrastructure should run as Docker
+  containers managed by Docker Compose.
+- Ollama is the exception: it runs natively on Windows, outside Docker.
+- Containers must access the Windows-hosted Ollama HTTP endpoint. With Docker Desktop,
+  use host.docker.internal as the host address where supported, for example:
+  http://host.docker.internal:11434
+- Do not assume localhost inside a container refers to the Windows host.
+- Verify Ollama host connectivity from a container during setup.
+
+3. ARCHITECTURAL STYLE
+----------------------
+Use a microservices-based architecture. Each major application service should have a
+clear responsibility and an independently buildable Docker image.
+
+Services should communicate using:
+- REST/HTTP for request-response interactions.
+- RabbitMQ for asynchronous background processing and event-driven workflows.
+
+Keep services loosely coupled. Define explicit API contracts, message schemas, timeouts,
+retries, idempotency behavior, and health checks.
+
+4. APPLICATION SERVICES
+-----------------------
+
+4.1 API Gateway
+- Expose the platform's external API.
+- Route document-upload and question-answering requests to the appropriate services.
+- Handle request validation and, when introduced, authentication.
+- Provide a consistent external API.
+
+4.2 Ingestion Service
+- Accept uploaded documents.
+- Initially support common formats such as PDF, DOCX, and TXT.
+- Store original documents in object storage.
+- Extract and clean document text.
+- Split text into chunks using configurable chunk size and overlap.
+- Track ingestion status.
+- Publish processing events to RabbitMQ.
+- Support retries and safe reprocessing.
+
+4.3 Embedding Service
+- Generate vector embeddings for document chunks and user queries.
+- Expose an internal API.
+- Keep the embedding model configurable and independent of the generation model.
+- Ensure document and query embeddings use the same model and vector dimensions.
+- Do not use qwen2.5-coder:3b as the embedding model by default.
+
+4.4 Retrieval Service
+- Convert a user query into an embedding through the Embedding Service.
+- Search the vector database.
+- Support metadata filters.
+- Return relevant chunks and their source metadata.
+- The intended retrieval approach is hybrid search: semantic vector search combined
+  with keyword search, followed by reranking. The exact implementation can be selected
+  during detailed design.
+
+4.5 Reranking Service
+- Accept candidate chunks and the user query.
+- Score candidates for relevance.
+- Return candidates in improved relevance order.
+- Keep the reranking model configurable.
+
+4.6 LLM Service
+- Construct prompts using the user question and retrieved context.
+- Call the Windows-hosted Ollama HTTP API.
+- Initially use qwen2.5-coder:3b for generation.
+- Return an answer grounded in the supplied context.
+- Include source references/citations in the response.
+- Handle model timeouts and inference errors.
+
+5. INFRASTRUCTURE SERVICES
+--------------------------
+Run the following supporting components as Docker containers:
+
+- RabbitMQ: asynchronous messaging, queues, exchanges, acknowledgements, retries,
+  and dead-letter queues.
+- Qdrant: vector database and similarity search.
+- PostgreSQL: relational metadata, document records, and ingestion status.
+- MinIO: object storage for original uploaded documents.
+- Redis: caching and temporary state where useful.
+- Prometheus: metrics collection.
+- Grafana: metrics dashboards and observability.
+
+These components should have persistent storage where appropriate and should be
+configured through environment variables and Docker Compose.
+
+6. HIGH-LEVEL WORKFLOWS
+-----------------------
+
+6.1 Document ingestion workflow
+1. A client submits a document through the API Gateway.
+2. The Ingestion Service validates the upload.
+3. The original document is stored in MinIO.
+4. Document metadata and processing status are recorded in PostgreSQL.
+5. The API returns an accepted response and a processing/job ID.
+6. The Ingestion Service publishes a processing event to RabbitMQ.
+7. The document is parsed, cleaned, and chunked.
+8. The Embedding Service generates embeddings for the chunks.
+9. Embeddings and associated metadata are indexed in Qdrant.
+10. Processing status is updated in PostgreSQL.
+11. Completion or failure events are published as appropriate.
+
+Document processing should be asynchronous. The upload request should not need to wait
+for the complete parsing, embedding, and indexing pipeline.
+
+6.2 Question-answering workflow
+1. A client submits a question through the API Gateway.
+2. The Retrieval Service receives the question.
+3. The Embedding Service generates a query embedding.
+4. The Retrieval Service performs hybrid retrieval using the available indexes.
+5. The Reranking Service reorders the retrieved candidates.
+6. The LLM Service constructs a prompt with the question and relevant context.
+7. The LLM Service calls Ollama running directly on Windows.
+8. The answer and supporting source references are returned to the client.
+
+7. COMMUNICATION PRINCIPLES
+---------------------------
+Use REST/HTTP when an immediate response is required, for example:
+- API Gateway to application services.
+- Retrieval Service to Embedding Service.
+- Retrieval Service to Reranking Service.
+- LLM Service to Ollama.
+- Application services to databases or storage APIs where appropriate.
+
+Use RabbitMQ for asynchronous processing and events, especially:
+- Document processing requests.
+- Processing-stage completion events.
+- Ingestion failure notifications.
+- Retryable background work.
+
+Define message acknowledgement, retry, dead-letter, and idempotency behavior during
+detailed design. Avoid using a message broker for every interaction when a direct
+request-response API is more suitable.
+
+8. DOCKER COMPOSE REQUIREMENTS
+------------------------------
+- Provide a Dockerfile for each application service.
+- Run application services and infrastructure through Docker Compose.
+- Use a shared Docker Compose network and service-name DNS for container-to-container
+  communication.
+- Do not hardcode container IP addresses.
+- Use environment variables for configuration.
+- Keep secrets out of source control.
+- Use named volumes or equivalent persistent storage for stateful infrastructure.
+- Add health checks and sensible startup dependencies.
+- Expose only the ports needed for host access and development.
+- Provide a documented way to build, start, stop, inspect, and reset the environment.
+- Keep application code independent of Docker-specific assumptions.
+
+Examples of internal service addresses:
+- Qdrant: http://qdrant:6333
+- RabbitMQ: rabbitmq:5672
+- PostgreSQL: postgres:5432
+- MinIO: minio:<configured-port>
+
+Example Ollama configuration for containers:
+- OLLAMA_BASE_URL=http://host.docker.internal:11434
+- OLLAMA_MODEL=qwen2.5-coder:3b
+
+The exact host connectivity and Ollama bind/listen configuration must be verified
+in the target Windows and Docker Desktop setup.
+
+9. INITIAL PROJECT STRUCTURE
+----------------------------
+rag-platform/
+  services/
+    api-gateway/
+    ingestion-service/
+    embedding-service/
+    retrieval-service/
+    reranking-service/
+    llm-service/
+  infrastructure/
+    rabbitmq/
+    qdrant/
+    postgres/
+    redis/
+    minio/
+    monitoring/
+  shared/
+    schemas/
+    clients/
+  docker-compose.yml
+  .env.example
+  README.md
+
+Each application service should contain its own application code, dependencies,
+configuration, tests, and Dockerfile. Shared schemas and client libraries should be
+kept small and versioned carefully to avoid tight coupling.
+
+10. INITIAL PRODUCT SCOPE
+-------------------------
+- Single-user system initially.
+- Document ingestion is asynchronous.
+- Hybrid retrieval is the intended retrieval strategy.
+- Answers should be grounded in retrieved document content.
+- Responses should include source references.
+- Model and infrastructure choices should be configurable where practical.
+
+11. LEARNING AND DESIGN PRIORITIES
+----------------------------------
+Build and understand the system incrementally. Before implementing each service,
+discuss and document:
+- Service responsibilities and boundaries.
+- REST endpoints and request/response schemas.
+- RabbitMQ exchanges, queues, routing keys, and event schemas.
+- Data ownership and database interactions.
+- Error handling, retries, timeouts, and idempotency.
+- Logging, metrics, and health checks.
+- Dockerfile and Docker Compose configuration.
+
+Topics to revise through the project include:
+- RAG fundamentals: parsing, chunking, embeddings, vector search, hybrid search,
+  reranking, prompt construction, and grounded generation.
+- Microservices and API design.
+- REST and asynchronous messaging.
+- RabbitMQ exchanges, queues, acknowledgements, retries, and dead-letter queues.
+- Docker images, containers, networks, volumes, and Compose.
+- PostgreSQL, object storage, vector databases, and caching.
+- Observability with Prometheus and Grafana.
+- Reliability, testing, and service failure handling.
+
+12. CURRENT SCOPE BOUNDARY
+--------------------------
+For the current phase, use Docker Compose only for container orchestration.
+Ollama runs directly on Windows and is accessed over its HTTP endpoint.
+
+Do not include Kubernetes, Minikube, or Kubernetes deployment manifests in the
+current implementation scope.

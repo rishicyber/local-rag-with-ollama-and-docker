@@ -1,0 +1,17 @@
+{
+  "$id": "document-ingest.v1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Document ingestion event",
+  "type": "object",
+  "required": ["event_id", "document_id", "job_id", "event_type", "occurred_at", "schema_version", "payload"],
+  "properties": {
+    "event_id": {"type": "string", "format": "uuid"},
+    "document_id": {"type": "string", "format": "uuid"},
+    "job_id": {"type": "string", "format": "uuid"},
+    "event_type": {"type": "string", "enum": ["document.ingest.requested", "document.ingest.processing", "document.ingest.completed", "document.ingest.failed"]},
+    "occurred_at": {"type": "string", "format": "date-time"},
+    "schema_version": {"const": "1.0"},
+    "payload": {"type": "object"}
+  },
+  "additionalProperties": false
+}
